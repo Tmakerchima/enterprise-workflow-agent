@@ -1,0 +1,47 @@
+databases:
+  - name: enterprise-workflow-agent-db
+    databaseName: enterprise_workflow_agent
+    user: ewa_user
+    plan: free
+
+services:
+  - type: web
+    name: enterprise-workflow-agent-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: PGHOST
+        fromDatabase:
+          name: enterprise-workflow-agent-db
+          property: host
+      - key: PGPORT
+        fromDatabase:
+          name: enterprise-workflow-agent-db
+          property: port
+      - key: PGDATABASE
+        fromDatabase:
+          name: enterprise-workflow-agent-db
+          property: database
+      - key: PGUSER
+        fromDatabase:
+          name: enterprise-workflow-agent-db
+          property: user
+      - key: PGPASSWORD
+        fromDatabase:
+          name: enterprise-workflow-agent-db
+          property: password
+      - key: EWA_JWT_SECRET
+        generateValue: true
+      - key: EWA_LLM_MODE
+        value: demo
+      - key: EWA_STORAGE_DIR
+        value: /tmp/ewa-storage
+      - key: EWA_CORS_ORIGINS
+        value: https://enterprise-workflow-agent.vercel.app,https://workflow.tmakerchima.cn,http://localhost:5173
+      - key: JAVA_TOOL_OPTIONS
+        value: -Xmx260m -Xms128m -XX:+UseSerialGC -XX:MaxMetaspaceSize=140m -Xss256k

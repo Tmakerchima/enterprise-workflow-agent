@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ewa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ewa_db}
+      POSTGRES_USER: ${POSTGRES_USER:-ewa_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ewa_local_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ewa_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ewa_user} -d ${POSTGRES_DB:-ewa_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: ewa-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: postgres
+      PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ewa_db}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ewa_user}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-ewa_local_dev_password}
+      EWA_JWT_SECRET: ${EWA_JWT_SECRET:-ewa-local-docker-jwt-secret-please-override-in-prod-2026}
+      EWA_JWT_EXPIRATION_MS: ${EWA_JWT_EXPIRATION_MS:-86400000}
+      EWA_LLM_MODE: ${EWA_LLM_MODE:-demo}
+      EWA_LLM_API_KEY: ${EWA_LLM_API_KEY:-}
+      EWA_LLM_BASE_URL: ${EWA_LLM_BASE_URL:-https://api.openai.com}
+      EWA_LLM_MODEL: ${EWA_LLM_MODEL:-gpt-4o-mini}
+      EWA_CORS_ORIGINS: ${EWA_CORS_ORIGINS:-https://workflow.tmakerchima.cn,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000}
+      EWA_STORAGE_DIR: /app/storage/uploads
+      EWA_MAX_UPLOAD_SIZE: ${EWA_MAX_UPLOAD_SIZE:-15MB}
+      EWA_MAX_FILE_SIZE_BYTES: ${EWA_MAX_FILE_SIZE_BYTES:-15728640}
+      EWA_RATE_LIMIT_ENABLED: ${EWA_RATE_LIMIT_ENABLED:-true}
+      EWA_RATE_LIMIT_PER_MINUTE: ${EWA_RATE_LIMIT_PER_MINUTE:-120}
+      EWA_CONFIDENCE_THRESHOLD: ${EWA_CONFIDENCE_THRESHOLD:-0.75}
+      EWA_REQUIRE_APPROVAL_CUSTOMER_UPDATE: ${EWA_REQUIRE_APPROVAL_CUSTOMER_UPDATE:-true}
+      EWA_SEED_DEMO_DATA: ${EWA_SEED_DEMO_DATA:-true}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ewa_uploads:/app/storage/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/api/v1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+    container_name: ewa-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:80"
+
+volumes:
+  ewa_pgdata:
+  ewa_uploads:

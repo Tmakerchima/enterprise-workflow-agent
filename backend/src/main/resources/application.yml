@@ -1,0 +1,69 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: enterprise-workflow-agent
+  profiles:
+    default: local
+  servlet:
+    multipart:
+      max-file-size: ${EWA_MAX_UPLOAD_SIZE:15MB}
+      max-request-size: 20MB
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+  ai:
+    openai:
+      api-key: ${EWA_LLM_API_KEY:${OPENAI_API_KEY:demo-not-configured}}
+      base-url: ${EWA_LLM_BASE_URL:${OPENAI_BASE_URL:https://api.openai.com}}
+      chat:
+        options:
+          model: ${EWA_LLM_MODEL:gpt-4o-mini}
+          temperature: 0.1
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when-authorized
+
+ewa:
+  security:
+    jwt-secret: ${EWA_JWT_SECRET:ewa-local-dev-jwt-secret-key-please-override-in-production-256bit}
+    jwt-expiration-ms: ${EWA_JWT_EXPIRATION_MS:86400000}
+    cors-origins: ${EWA_CORS_ORIGINS:https://workflow.tmakerchima.cn,http://localhost:5173,http://127.0.0.1:5173}
+  rate-limit:
+    enabled: ${EWA_RATE_LIMIT_ENABLED:true}
+    requests-per-minute: ${EWA_RATE_LIMIT_PER_MINUTE:${EWA_RATE_LIMIT_RPM:120}}
+  storage:
+    upload-dir: ${EWA_STORAGE_DIR:./storage/uploads}
+    max-file-size-bytes: ${EWA_MAX_FILE_SIZE_BYTES:15728640}
+    allowed-extensions: pdf,docx,xlsx,csv,png,jpg,jpeg,webp
+  llm:
+    mode: ${EWA_LLM_MODE:demo}
+    api-key: ${EWA_LLM_API_KEY:${OPENAI_API_KEY:}}
+    base-url: ${EWA_LLM_BASE_URL:${OPENAI_BASE_URL:https://api.openai.com}}
+    model: ${EWA_LLM_MODEL:gpt-4o-mini}
+    timeout-ms: ${EWA_LLM_TIMEOUT_MS:20000}
+    max-retries: ${EWA_LLM_MAX_RETRIES:3}
+  workflow:
+    confidence-threshold: ${EWA_CONFIDENCE_THRESHOLD:0.75}
+    require-approval-for-customer-update: ${EWA_REQUIRE_APPROVAL_CUSTOMER_UPDATE:true}
+    step-timeout-ms: ${EWA_STEP_TIMEOUT_MS:15000}
+    step-max-retries: ${EWA_STEP_MAX_RETRIES:3}
+    step-retry-backoff-ms: ${EWA_STEP_RETRY_BACKOFF_MS:150}
+    recovery-enabled: ${EWA_RECOVERY_ENABLED:true}
+  seed:
+    enabled: ${EWA_SEED_DEMO_DATA:${EWA_SEED_ENABLED:true}}

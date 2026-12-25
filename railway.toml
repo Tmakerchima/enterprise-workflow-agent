@@ -1,0 +1,27 @@
+# Railway deployment configuration for Enterprise Workflow Agent Backend
+# Set Railway service Root Directory to `enterprise-workflow-agent` (or repo root containing this file).
+#
+# Required Railway Backend Variables (set in Railway Dashboard -> Variables):
+#   SPRING_PROFILES_ACTIVE=prod
+#   SPRING_DATASOURCE_URL=jdbc:postgresql://${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}
+#   SPRING_DATASOURCE_USERNAME=${{Postgres.PGUSER}}
+#   SPRING_DATASOURCE_PASSWORD=${{Postgres.PGPASSWORD}}
+#   EWA_JWT_SECRET=<generate-256-bit-random-secret>
+#   EWA_CORS_ORIGINS=https://workflow.tmakerchima.cn
+#   EWA_LLM_MODE=demo   # or `openai` with EWA_LLM_API_KEY configured
+#
+# Note: Spring Boot JDBC requires the `jdbc:postgresql://` prefix (Railway's raw DATABASE_URL uses `postgresql://`).
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "backend/Dockerfile"
+watchPatterns = [
+  "backend/**",
+  "railway.toml"
+]
+
+[deploy]
+healthcheckPath = "/api/v1/health"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
