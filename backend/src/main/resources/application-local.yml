@@ -4,5 +4,3 @@ spring:
     driver-class-name: org.h2.Driver
     username: ${SPRING_DATASOURCE_USERNAME:ewa}
     password: ${SPRING_DATASOURCE_PASSWORD:ewa}
-  jpa:
-    database-platform: org.hibernate.dialect.H2Dialect

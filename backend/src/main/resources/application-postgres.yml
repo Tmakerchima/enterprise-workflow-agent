@@ -4,5 +4,3 @@ spring:
     driver-class-name: org.postgresql.Driver
     username: ${SPRING_DATASOURCE_USERNAME:${PGUSER:postgres}}
     password: ${SPRING_DATASOURCE_PASSWORD:${PGPASSWORD:postgres}}
-  jpa:
-    database-platform: org.hibernate.dialect.PostgreSQLDialect

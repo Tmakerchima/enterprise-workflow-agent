@@ -8,5 +8,3 @@ spring:
       maximum-pool-size: ${EWA_DB_POOL_MAX:5}
       minimum-idle: 1
       connection-timeout: 20000
-  jpa:
-    database-platform: org.hibernate.dialect.PostgreSQLDialect
