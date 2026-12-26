@@ -17,6 +17,7 @@ export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem(TOKEN_STORAGE_KEY))
   const user = ref<UserProfileDto | null>(loadStoredUser())
   const loading = ref(false)
+  const retryAttempt = ref(0)
   const initialized = ref(false)
 
   const isAuthenticated = computed(() => Boolean(token.value))
@@ -36,15 +37,31 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem(USER_STORAGE_KEY)
   }
 
-  async function login(credentials: LoginRequest) {
+  async function login(
+    credentials: LoginRequest,
+    options?: {
+      timeoutMs?: number
+      retries?: number
+      retryDelayMs?: number
+      onRetry?: (attempt: number, reason: string) => void
+    }
+  ) {
     loading.value = true
+    retryAttempt.value = 0
     try {
-      const res = await authApi.login(credentials)
+      const res = await authApi.login(credentials, {
+        ...options,
+        onRetry: (attempt, reason) => {
+          retryAttempt.value = attempt
+          options?.onRetry?.(attempt, reason)
+        }
+      })
       setSession(res.accessToken, res.user)
       initialized.value = true
       return res.user
     } finally {
       loading.value = false
+      retryAttempt.value = 0
     }
   }
 
@@ -75,6 +92,7 @@ export const useAuthStore = defineStore('auth', () => {
     token,
     user,
     loading,
+    retryAttempt,
     initialized,
     isAuthenticated,
     isAdmin,

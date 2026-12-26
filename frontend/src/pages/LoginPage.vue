@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { Workflow, Shield, Lock, User, ArrowRight, Sparkles } from 'lucide-vue-next'
+import { Workflow, Shield, Lock, User, ArrowRight, Sparkles, RefreshCw } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import { ApiError } from '@/api/client'
+import { healthApi } from '@/api/endpoints'
+import type { HealthDto } from '@/types/api'
 
 const router = useRouter()
 const route = useRoute()
@@ -14,6 +16,11 @@ const toast = useToastStore()
 const username = ref('admin')
 const password = ref('Admin@123')
 const errorMsg = ref('')
+
+type BackendStatus = 'checking' | 'online' | 'waking' | 'offline'
+const backendStatus = ref<BackendStatus>('checking')
+const backendHealth = ref<HealthDto | null>(null)
+const backendRetryAttempt = ref(0)
 
 const demoAccounts = [
   {
@@ -39,6 +46,36 @@ const demoAccounts = [
   }
 ]
 
+const submitButtonLabel = computed(() => {
+  if (!auth.loading) return '登录工作台'
+  if (auth.retryAttempt > 0) {
+    return `正在唤醒后端并验证身份（第 ${auth.retryAttempt} 次重试）...`
+  }
+  if (backendStatus.value === 'checking' || backendStatus.value === 'waking') {
+    return '正在唤醒后端并验证身份...'
+  }
+  return '正在验证身份...'
+})
+
+async function checkBackendHealth() {
+  backendStatus.value = 'checking'
+  backendRetryAttempt.value = 0
+  try {
+    const res = await healthApi.get({
+      timeoutMs: 25_000,
+      retries: 2,
+      onRetry: (attempt) => {
+        backendStatus.value = 'waking'
+        backendRetryAttempt.value = attempt
+      }
+    })
+    backendHealth.value = res
+    backendStatus.value = 'online'
+  } catch {
+    backendStatus.value = 'offline'
+  }
+}
+
 function fillDemo(acc: (typeof demoAccounts)[number]) {
   username.value = acc.username
   password.value = acc.password
@@ -52,7 +89,11 @@ async function handleSubmit() {
     return
   }
   try {
-    const profile = await auth.login({ username: username.value.trim(), password: password.value })
+    const profile = await auth.login({
+      username: username.value.trim(),
+      password: password.value
+    })
+    backendStatus.value = 'online'
     toast.success('登录成功', `欢迎回来，${profile.displayName}`)
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
     router.push(redirect)
@@ -64,6 +105,10 @@ async function handleSubmit() {
     }
   }
 }
+
+onMounted(() => {
+  void checkBackendHealth()
+})
 </script>
 
 <template>
@@ -87,6 +132,56 @@ async function handleSubmit() {
       <div class="grid overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-elevated md:grid-cols-12">
         <!-- Left Login Form -->
         <div class="p-7 sm:p-9 md:col-span-6">
+          <!-- Backend Warm-Up / Connection Status Pill -->
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div
+              v-if="backendStatus === 'online'"
+              class="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-medium text-emerald-800"
+            >
+              <span class="h-2 w-2 rounded-full bg-emerald-500" />
+              <span>云端后端在线 · 就绪</span>
+              <span
+                v-if="backendHealth"
+                class="tabular-nums-mono rounded bg-emerald-100/80 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+              >
+                {{ backendHealth.profile }} / {{ backendHealth.llmMode }}
+              </span>
+            </div>
+
+            <div
+              v-else-if="backendStatus === 'checking' || backendStatus === 'waking'"
+              class="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-medium text-amber-800"
+            >
+              <span class="relative flex h-2 w-2">
+                <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                <span class="relative inline-flex h-2 w-2 rounded-full bg-amber-500" />
+              </span>
+              <span>
+                {{
+                  backendStatus === 'waking' && backendRetryAttempt > 0
+                    ? `正在唤醒云端后端，第 ${backendRetryAttempt} 次重试...`
+                    : '正在连接/唤醒云端后端...'
+                }}
+              </span>
+            </div>
+
+            <div
+              v-else
+              class="inline-flex flex-wrap items-center gap-2 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-medium text-rose-800"
+            >
+              <span class="h-2 w-2 rounded-full bg-rose-500" />
+              <span>云端后端唤醒中或暂不可达</span>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 font-semibold text-rose-700 underline underline-offset-2 hover:text-rose-900"
+                @click="checkBackendHealth"
+              >
+                <RefreshCw class="h-3 w-3" />
+                重试连接
+              </button>
+            </div>
+          </div>
+
           <h1 class="text-xl font-bold tracking-tight text-slate-900">登录企业工作台</h1>
           <p class="mt-1 text-xs text-slate-500">使用 JWT 鉴权与租户 RBAC 权限访问实时工作流引擎</p>
 
@@ -131,9 +226,16 @@ async function handleSubmit() {
               :disabled="auth.loading"
               class="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-600 disabled:opacity-60"
             >
-              <span>{{ auth.loading ? '正在验证身份...' : '登录工作台' }}</span>
-              <ArrowRight class="h-4 w-4" />
+              <span>{{ submitButtonLabel }}</span>
+              <ArrowRight v-if="!auth.loading" class="h-4 w-4" />
             </button>
+
+            <p
+              v-if="auth.loading && (auth.retryAttempt > 0 || backendStatus !== 'online')"
+              class="text-center text-[11px] text-slate-500"
+            >
+              云端演示实例首次唤醒可能需要 15–30 秒，系统会自动重试并完成登录。
+            </p>
           </form>
         </div>
 

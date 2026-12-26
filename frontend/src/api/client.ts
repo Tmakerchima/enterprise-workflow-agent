@@ -1,8 +1,19 @@
 import type { ApiErrorEnvelope } from '@/types/api'
 
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '')
+export function normalizeApiBaseUrl(raw?: string | null): string {
+  const cleaned = (raw ?? '/api/v1').replace(/^\uFEFF/, '').trim().replace(/\/+$/, '')
+  return cleaned || '/api/v1'
+}
+
+export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 export const TOKEN_STORAGE_KEY = 'ewa_access_token'
 export const USER_STORAGE_KEY = 'ewa_user_profile'
+
+export const DEFAULT_TIMEOUT_MS = 30_000
+export const DEFAULT_COLD_START_RETRIES = 2
+export const DEFAULT_RETRY_DELAY_MS = 1_500
+
+const TRANSIENT_COLD_START_STATUSES = new Set([502, 503, 504])
 
 export class ApiError extends Error {
   status: number
@@ -11,7 +22,11 @@ export class ApiError extends Error {
   timestamp?: string
   raw?: unknown
 
-  constructor(message: string, status: number, opts?: { code?: string; path?: string; timestamp?: string; raw?: unknown }) {
+  constructor(
+    message: string,
+    status: number,
+    opts?: { code?: string; path?: string; timestamp?: string; raw?: unknown }
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
@@ -36,7 +51,9 @@ export function getStoredToken(): string | null {
   }
 }
 
-export function buildQueryString(params?: Record<string, string | number | boolean | undefined | null>): string {
+export function buildQueryString(
+  params?: Record<string, string | number | boolean | undefined | null>
+): string {
   if (!params) return ''
   const search = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
@@ -46,6 +63,19 @@ export function buildQueryString(params?: Record<string, string | number | boole
   }
   const str = search.toString()
   return str ? `?${str}` : ''
+}
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true
+  if (!err || typeof err !== 'object') return false
+  return (err as { name?: string }).name === 'AbortError'
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    globalThis.setTimeout(resolve, ms)
+  })
 }
 
 async function parseErrorResponse(res: Response): Promise<ApiError> {
@@ -65,6 +95,13 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
     }
   }
   const text = await res.text().catch(() => '')
+  if (TRANSIENT_COLD_START_STATUSES.has(res.status)) {
+    return new ApiError(
+      '连接后端超时或服务正在冷启动，请等待几秒后重试',
+      res.status,
+      { code: 'SERVICE_UNAVAILABLE', raw: text }
+    )
+  }
   return new ApiError(text || `请求失败 (${res.status})`, res.status)
 }
 
@@ -74,11 +111,37 @@ export interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined | null>
   auth?: boolean
   headers?: Record<string, string>
+  timeoutMs?: number
+  retries?: number
+  retryDelayMs?: number
+  onRetry?: (attempt: number, reason: string) => void
+}
+
+function resolveMaxRetries(method: string, path: string, explicitRetries?: number): number {
+  if (typeof explicitRetries === 'number') {
+    return Math.max(0, explicitRetries)
+  }
+  if (method === 'GET' || path === '/auth/login') {
+    return DEFAULT_COLD_START_RETRIES
+  }
+  return 0
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, query, auth = true, headers = {} } = options
+  const {
+    method = 'GET',
+    body,
+    query,
+    auth = true,
+    headers = {},
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    retries,
+    retryDelayMs = DEFAULT_RETRY_DELAY_MS,
+    onRetry
+  } = options
+
   const url = `${API_BASE_URL}${path}${buildQueryString(query)}`
+  const maxRetries = resolveMaxRetries(method, path, retries)
 
   const reqHeaders: Record<string, string> = { ...headers }
   if (auth) {
@@ -96,47 +159,109 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     fetchBody = JSON.stringify(body)
   }
 
-  let res: Response
-  try {
-    res = await fetch(url, {
-      method,
-      headers: reqHeaders,
-      body: fetchBody
-    })
-  } catch (err) {
-    throw new ApiError(
-      err instanceof Error ? `网络异常：${err.message}` : '无法连接后端服务，请确认 API 服务已启动',
-      0,
-      { code: 'NETWORK_ERROR' }
-    )
-  }
+  let attempt = 0
+  while (true) {
+    const controller = new AbortController()
+    const timer =
+      timeoutMs > 0
+        ? globalThis.setTimeout(() => {
+            controller.abort()
+          }, timeoutMs)
+        : null
 
-  if (!res.ok) {
-    const apiErr = await parseErrorResponse(res)
-    if (res.status === 401 && auth && unauthorizedHandler) {
-      unauthorizedHandler()
+    let res: Response
+    try {
+      res = await fetch(url, {
+        method,
+        headers: reqHeaders,
+        body: fetchBody,
+        signal: controller.signal
+      })
+    } catch (err) {
+      if (timer !== null) globalThis.clearTimeout(timer)
+      const timedOut = isAbortError(err, controller.signal)
+      if (attempt < maxRetries) {
+        attempt += 1
+        onRetry?.(attempt, timedOut ? 'timeout' : 'network')
+        await sleep(retryDelayMs)
+        continue
+      }
+      if (timedOut) {
+        throw new ApiError('连接后端超时（可能正在冷启动），请等待几秒后重试', 0, {
+          code: 'REQUEST_TIMEOUT'
+        })
+      }
+      throw new ApiError(
+        err instanceof Error
+          ? `网络异常（可能正在冷启动，请稍后重试）：${err.message}`
+          : '无法连接后端服务，请确认 API 服务已启动',
+        0,
+        { code: 'NETWORK_ERROR' }
+      )
+    } finally {
+      if (timer !== null) globalThis.clearTimeout(timer)
     }
-    throw apiErr
-  }
 
-  if (res.status === 204) {
-    return undefined as T
-  }
+    if (!res.ok) {
+      if (TRANSIENT_COLD_START_STATUSES.has(res.status) && attempt < maxRetries) {
+        attempt += 1
+        onRetry?.(attempt, `http_${res.status}`)
+        await sleep(retryDelayMs)
+        continue
+      }
+      const apiErr = await parseErrorResponse(res)
+      if (res.status === 401 && auth && unauthorizedHandler) {
+        unauthorizedHandler()
+      }
+      throw apiErr
+    }
 
-  const contentType = res.headers.get('content-type') || ''
-  if (contentType.includes('application/json')) {
-    return (await res.json()) as T
+    if (res.status === 204) {
+      return undefined as T
+    }
+
+    const contentType = res.headers.get('content-type') || ''
+    if (contentType.includes('application/json')) {
+      return (await res.json()) as T
+    }
+    return (await res.text()) as unknown as T
   }
-  return (await res.text()) as unknown as T
 }
 
-export async function apiDownload(path: string, fallbackFileName: string): Promise<void> {
+export async function apiDownload(
+  path: string,
+  fallbackFileName: string,
+  timeoutMs = 60_000
+): Promise<void> {
   const url = `${API_BASE_URL}${path}`
   const headers: Record<string, string> = {}
   const token = getStoredToken()
   if (token) headers.Authorization = `Bearer ${token}`
 
-  const res = await fetch(url, { headers })
+  const controller = new AbortController()
+  const timer =
+    timeoutMs > 0
+      ? globalThis.setTimeout(() => {
+          controller.abort()
+        }, timeoutMs)
+      : null
+
+  let res: Response
+  try {
+    res = await fetch(url, { headers, signal: controller.signal })
+  } catch (err) {
+    if (isAbortError(err, controller.signal)) {
+      throw new ApiError('下载文件超时，请稍后重试', 0, { code: 'REQUEST_TIMEOUT' })
+    }
+    throw new ApiError(
+      err instanceof Error ? `下载失败：${err.message}` : '下载文件失败',
+      0,
+      { code: 'NETWORK_ERROR' }
+    )
+  } finally {
+    if (timer !== null) globalThis.clearTimeout(timer)
+  }
+
   if (!res.ok) {
     throw await parseErrorResponse(res)
   }

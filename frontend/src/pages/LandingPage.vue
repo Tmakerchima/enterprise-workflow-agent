@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
   Workflow,
@@ -13,6 +14,12 @@ import {
   Layers,
   Cpu
 } from 'lucide-vue-next'
+import { healthApi } from '@/api/endpoints'
+
+onMounted(() => {
+  // Silent non-blocking warm-up ping so cloud backend wakes up before user opens Login/Dashboard
+  void healthApi.get({ timeoutMs: 25_000, retries: 1 }).catch(() => {})
+})
 
 const pipelinePreview = [
   { step: '01', code: 'INSPECT_DOCUMENTS', title: '文件解析与损坏/重复检测', status: 'done' },

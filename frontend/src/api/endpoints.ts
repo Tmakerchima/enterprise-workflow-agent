@@ -47,12 +47,40 @@ import type {
 } from '@/types/api'
 
 export const healthApi = {
-  get: () => apiRequest<HealthDto>('/health', { auth: false })
+  get: (options?: {
+    timeoutMs?: number
+    retries?: number
+    retryDelayMs?: number
+    onRetry?: (attempt: number, reason: string) => void
+  }) =>
+    apiRequest<HealthDto>('/health', {
+      auth: false,
+      timeoutMs: options?.timeoutMs ?? 25_000,
+      retries: options?.retries ?? 2,
+      retryDelayMs: options?.retryDelayMs,
+      onRetry: options?.onRetry
+    })
 }
 
 export const authApi = {
-  login: (payload: LoginRequest) =>
-    apiRequest<LoginResponse>('/auth/login', { method: 'POST', body: payload, auth: false }),
+  login: (
+    payload: LoginRequest,
+    options?: {
+      timeoutMs?: number
+      retries?: number
+      retryDelayMs?: number
+      onRetry?: (attempt: number, reason: string) => void
+    }
+  ) =>
+    apiRequest<LoginResponse>('/auth/login', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+      timeoutMs: options?.timeoutMs ?? 30_000,
+      retries: options?.retries ?? 2,
+      retryDelayMs: options?.retryDelayMs,
+      onRetry: options?.onRetry
+    }),
   me: () => apiRequest<UserProfileDto>('/auth/me')
 }
 
@@ -239,7 +267,8 @@ export const evaluationApi = {
   run: (scenarioIds?: string[]) =>
     apiRequest<EvaluationRunReportDto>('/evaluation/run', {
       method: 'POST',
-      body: scenarioIds && scenarioIds.length > 0 ? { scenarioIds } : {}
+      body: scenarioIds && scenarioIds.length > 0 ? { scenarioIds } : {},
+      timeoutMs: 45_000
     })
 }
 
